@@ -33,9 +33,12 @@ if errorlevel 1 goto :nocurl
 where powershell.exe >nul 2>nul
 if errorlevel 1 goto :nops
 
-set "PDF=%~1"
-set "LG=%~2"
-set "NUM=%~3"
+set "PDF="
+set "LG="
+set "NUM="
+set "DONE="
+rem Calea poate avea spatii, chiar si fara ghilimele: lipim bucatile pana la .pdf
+for %%a in (%*) do call :tok "%%~a"
 
 if defined LG call :normlg
 if defined LG if not defined EXT goto :badlg
@@ -129,6 +132,24 @@ echo Salvat in: %VP_OUT%
 goto :end
 
 rem ---------------- subrutine si erori ----------------
+:tok
+if defined DONE goto :tokopt
+if defined PDF goto :tokcat
+set "PDF=%~1"
+goto :tokchk
+:tokcat
+set "PDF=%PDF% %~1"
+:tokchk
+if /i "%PDF:~-4%"==".pdf" set "DONE=1"
+exit /b 0
+:tokopt
+if defined LG goto :tokopt2
+set "LG=%~1"
+exit /b 0
+:tokopt2
+if not defined NUM set "NUM=%~1"
+exit /b 0
+
 :normlg
 set "EXT="
 if /i "%LG%"=="p" set "LG=pascal"

@@ -39,7 +39,7 @@ vipasai C:\cale\caiet.pdf pascal 3
 vipasai C:\cale\caiet.pdf c 3
 ```
 
-> Dacă în cale sunt spații, pune-o între ghilimele: `vipasai "C:\Caiete mele\ex.pdf"`
+> Calea poate avea spații, nu ai nevoie de ghilimele. Dacă are și paranteze, pune-o între ghilimele: `vipasai "C:\Program Files (x86)\ex.pdf"`
 
 Rezultatul se salvează lângă PDF, de exemplu `caiet_ex3.pas` sau `caiet_ex3.c`.
 
