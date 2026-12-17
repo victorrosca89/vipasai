@@ -16,10 +16,10 @@
 
 ## Instalare
 
-Deschide **CMD** și rulează (înlocuiește `USER/REPO` cu linkul acestui repo):
+Deschide **CMD** și rulează:
 
 ```
-curl -L -o "%TEMP%\vp_install.cmd" https://raw.githubusercontent.com/USER/REPO/main/install.cmd && "%TEMP%\vp_install.cmd" https://github.com/USER/REPO
+curl -L -o "%TEMP%\vp_install.cmd" https://raw.githubusercontent.com/victorrosca89/vipasai/main/install.cmd && "%TEMP%\vp_install.cmd"
 ```
 
 Apoi deschide o fereastră CMD **nouă**.
