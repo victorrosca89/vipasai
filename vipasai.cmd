@@ -76,6 +76,13 @@ powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8;
 rem ---------------- 2/3: alegere exercitiu + limbaj ----------------
 echo.
 echo [2/3] Alege exercitiul si limbajul.
+set "EXCOUNT="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "@((Get-Content -Raw -Encoding UTF8 $env:VP_UP | ConvertFrom-Json).exercises).Count"`) do set "EXCOUNT=%%i"
+if not "%EXCOUNT%"=="1" goto :askex
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content -Raw -Encoding UTF8 $env:VP_UP | ConvertFrom-Json).exercises[0].number"`) do set "NUM=%%i"
+echo Un singur exercitiu detectat: il aleg automat.
+goto :havenum
+:askex
 if defined NUM goto :havenum
 set /p "NUM=Numarul exercitiului: "
 :havenum
