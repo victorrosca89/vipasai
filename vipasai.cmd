@@ -62,14 +62,8 @@ echo.
 echo [1/3] Incarc "%PDF%" si extrag exercitiile...
 echo       (prima cerere dureaza pana la ~1 minut daca serverul era adormit)
 set "CODE="
-curl.exe -sS --connect-timeout 30 --max-time 300 -H "X-ViPasAI-Token: %VP_TOKEN%" -F "file=@%PDF%;type=application/pdf" -o "%VP_UP%" -w "%%{http_code}" "%SERVER%/api/vipasai/upload" >"%VP_CODEF%"
-if errorlevel 1 goto :err503
-echo.
-echo Serverul nu este pregatit momentan. Incearca din nou mai tarziu.
-set "EC=1"
-goto :end
-
-:neterr
+curl.exe -sS --retry 4 --retry-delay 8 --connect-timeout 30 --max-time 300 -H "X-ViPasAI-Token: %VP_TOKEN%" -F "file=@%PDF%;type=application/pdf" -o "%VP_UP%" -w "%%{http_code}" "%SERVER%/api/vipasai/upload" >"%VP_CODEF%"
+if errorlevel 1 goto :neterr
 set /p CODE=<"%VP_CODEF%"
 if not "%CODE%"=="200" goto :uperr
 
@@ -110,13 +104,7 @@ echo [3/3] Generez codul (%LG%) pentru exercitiul %NUM%... (10-40 secunde)
 >"%VP_REQ%" echo {"upload_id":"%UPID%","exercise_id":"%EXID%","language":"%LG%"}
 set "CODE="
 curl.exe -sS --connect-timeout 30 --max-time 300 -H "Content-Type: application/json" -H "X-ViPasAI-Token: %VP_TOKEN%" --data-binary "@%VP_REQ%" -o "%VP_GEN%" -w "%%{http_code}" "%SERVER%/api/vipasai/generate" >"%VP_CODEF%"
-if errorlevel 1 goto :err503
-echo.
-echo Serverul nu este pregatit momentan. Incearca din nou mai tarziu.
-set "EC=1"
-goto :end
-
-:neterr
+if errorlevel 1 goto :neterr
 set /p CODE=<"%VP_CODEF%"
 if not "%CODE%"=="200" goto :generr
 
@@ -173,7 +161,7 @@ goto :end
 
 :err503
 echo.
-echo Serverul nu este pregatit momentan. Incearca din nou mai tarziu.
+echo Serverul nu este pregatit momentan (cod 503). Incearca din nou peste cateva secunde.
 set "EC=1"
 goto :end
 
