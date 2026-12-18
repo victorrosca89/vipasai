@@ -30,16 +30,20 @@ Apoi deschide o fereastră CMD **nouă**.
 vipasai C:\cale\caiet.pdf
 ```
 
-Scriptul îți arată exercițiile găsite și te întreabă numărul și limbajul (`pascal` sau `c`).
+Scriptul citește PDF-ul, îți arată exercițiile (alegi cu săgețile) și te întreabă limbajul (`pascal` sau `c`). Cât timp gândește, vezi o animație, apoi codul apare direct în CMD.
 
-Totul într-o singură linie:
+Totul într-o singură linie, în orice ordine:
 
 ```
-vipasai C:\cale\caiet.pdf pascal 3
+vipasai C:\cale\caiet.pdf pascal
 vipasai C:\cale\caiet.pdf c 3
 ```
 
-> Calea poate avea spații, nu ai nevoie de ghilimele. Dacă are și paranteze, pune-o între ghilimele: `vipasai "C:\Program Files (x86)\ex.pdf"`
+- `pascal` / `c` - limbajul
+- un număr - exercițiul (dacă PDF-ul are unul singur, se alege automat)
+- `nocopy` - oprește copierea automată (altfel, la final, tot codul se copiază singur în clipboard, gata de lipit cu `Ctrl+V`)
+
+> Calea poate avea spații și paranteze, nu ai nevoie de ghilimele.
 
 Rezultatul se salvează lângă PDF, de exemplu `caiet_ex3.pas` sau `caiet_ex3.c`.
 
@@ -47,6 +51,7 @@ Rezultatul se salvează lângă PDF, de exemplu `caiet_ex3.pas` sau `caiet_ex3.c
 
 - Windows 10 / 11
 - Conexiune la internet
+- Recomandat: Windows Terminal (merge și în CMD clasic; `set VIPASAI_PLAIN=1` oprește culorile)
 
 Nu trebuie să instalezi nimic altceva.
 
