@@ -1,9 +1,13 @@
 <div align="center">
 
-#  ViPasAI
-
-**PDF cu exerciții → cod Pascal sau C, direct din linia de comandă.**
-
+```
+██╗   ██╗ ██╗ ██████╗   █████╗  ███████╗  █████╗  ██╗
+██║   ██║ ██║ ██╔══██╗ ██╔══██╗ ██╔════╝ ██╔══██╗ ██║
+██║   ██║ ██║ ██████╔╝ ███████║ ███████╗ ███████║ ██║
+╚██╗ ██╔╝ ██║ ██╔═══╝  ██╔══██║ ╚════██║ ██╔══██║ ██║
+ ╚████╔╝  ██║ ██║      ██║  ██║ ███████║ ██║  ██║ ██║
+  ╚═══╝   ╚═╝ ╚═╝      ╚═╝  ╚═╝ ╚══════╝ ╚═╝  ╚═╝ ╚═╝
+```
 
 
 </div>
@@ -12,52 +16,40 @@
 
 ## Ce face
 
-Îi dai un PDF cu exerciții. ViPasAI le găsește, tu alegi unul, iar programul complet apare în CMD și se salvează lângă PDF, gata de compilat.
+Îi dai un PDF cu exerciții. ViPasAI le găsește, tu alegi unul (cu săgețile), iar programul complet apare în CMD, se salvează lângă PDF și se copiază în clipboard, gata de compilat.
+
+După ce apare codul, îl poți **modifica** scriind instrucțiuni direct în CMD (de câte ori vrei), sau apeși **ENTER** și treci la **alt PDF**. Totul într-un flux continuu, până închizi fereastra.
 
 ## Instalare
 
-Deschide **CMD** și rulează:
-
-```
+```bat
 curl -fsSL -o "%TEMP%\vp_install.cmd" https://raw.githubusercontent.com/victorrosca89/vipasai/main/install.cmd && call "%TEMP%\vp_install.cmd"
 ```
 
-Installer-ul descarcă singur `vipasai.cmd` de pe GitHub (dacă nu este lângă el) și îl adaugă în PATH. Apoi deschide o fereastră CMD **nouă**.
-
 ## Folosire
 
-```
+```bat
 vipasai C:\cale\caiet.pdf
 ```
 
-Scriptul citește PDF-ul, îți arată exercițiile (alegi cu săgețile) și te întreabă limbajul (`pascal` sau `c`). Cât timp gândește, vezi o animație, apoi codul apare direct în CMD.
-
 Totul într-o singură linie, în orice ordine:
 
-```
+```bat
 vipasai C:\cale\caiet.pdf pascal
 vipasai C:\cale\caiet.pdf c 3
+vipasai help
 ```
 
-- `pascal` / `c` - limbajul
-- un număr - exercițiul (dacă PDF-ul are unul singur, se alege automat)
-- `nocopy` - oprește copierea automată (altfel, la final, tot codul se copiază singur în clipboard, gata de lipit cu `Ctrl+V`)
+## Dezinstalare
 
-> Calea poate avea spații și paranteze, nu ai nevoie de ghilimele.
-
-Rezultatul se salvează lângă PDF, de exemplu `caiet_ex3.pas` sau `caiet_ex3.c`.
+```bat
+install.cmd uninstall
+```
 
 ## Cerințe
 
-- Windows 10 / 11
+- Windows 10 / 11 (PowerShell și `curl` vin cu Windows)
 - Conexiune la internet
-- Recomandat: Windows Terminal (merge și în CMD clasic; `set VIPASAI_PLAIN=1` oprește culorile)
+- Recomandat: **Windows Terminal** (merge și în CMD clasic)
 
-Nu trebuie să instalezi nimic altceva.
-
-## Fișiere
-
-| Fișier | Rol |
-|---|---|
-| `vipasai.cmd` | programul |
-| `install.cmd` | instalează programul și îl adaugă în PATH |
+by Roșca Victor
