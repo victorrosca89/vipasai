@@ -9,7 +9,8 @@ rem    - adauga folderul in PATH (utilizator)
 rem  Folosire:   install-vipasai              (meniu)
 rem              install-vipasai install      (instalare directa)
 rem              install-vipasai uninstall    (dezinstalare)
-rem  vipasai.cmd trebuie sa fie in acelasi folder cu acest installer.
+rem  vipasai.cmd: se ia de langa installer; daca lipseste, se descarca singur
+rem  de pe GitHub (victorrosca89/vipasai). Fortat online: install-vipasai install online
 rem  Fara culori/animatii: set VIPASAI_PLAIN=1
 rem ================================================================
 set "VP_SELF=%~f0"
@@ -17,25 +18,23 @@ set "VP_HOME=%~dp0"
 set "VP_ARGS=%*"
 set "VP_DBL="
 echo %cmdcmdline% | find /i " /c " >nul && set "VP_DBL=1"
-where powershell.exe >nul 2>nul
-if errorlevel 1 goto :nops
+where powershell.exe >nul 2>nul || (echo PowerShell lipseste - vine cu Windows 10/11. & (if defined VP_DBL pause) & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:VP_SELF); $m='#'+'PS-BEGIN'; $i=$s.IndexOf($m); if($i -lt 0){exit 9}; & ([scriptblock]::Create($s.Substring($i)))"
 exit /b %errorlevel%
-:nops
-echo PowerShell lipseste (vine cu Windows 10/11).
-if defined VP_DBL pause
-exit /b 1
 #PS-BEGIN
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+try { Add-Type -AssemblyName System.Net.Http } catch {}
 
 $script:ec = 0
+$script:dlErr = ''
 $ESC = [string][char]27
 $Version = 'v1.0'
 
 # ---------------------------------------------------------------- argumente
 $raw = ([string]$env:VP_ARGS).Trim().ToLower()
-$argPlain = $false; $action = ''; $badArg = ''; $argYes = $false
+$argPlain = $false; $action = ''; $badArg = ''; $argYes = $false; $argOnline = $false
 foreach ($t in ($raw -split '\s+')) {
   if (-not $t) { continue }
   $l = $t.TrimStart('-', '/')
@@ -43,6 +42,7 @@ foreach ($t in ($raw -split '\s+')) {
   elseif ($l -match '^(uninstall|dezinstalare|dezinstaleaza|remove|u)$') { $action = 'uninstall' }
   elseif ($l -match '^(help|h|\?)$') { $action = 'help' }
   elseif ($l -match '^(y|yes|da)$') { $argYes = $true }
+  elseif ($l -match '^(online|github|web)$') { $argOnline = $true }
   elseif ($l -eq 'plain') { $argPlain = $true }
   elseif (-not $badArg) { $badArg = $t }
 }
@@ -375,14 +375,62 @@ $InstDir = Join-Path $baseDir 'ViPasAI'
 $InstFile = Join-Path $InstDir 'vipasai.cmd'
 $SrcFile = Join-Path ([string]$env:VP_HOME) 'vipasai.cmd'
 
+# ---------------------------------------------------------------- descarcare de pe GitHub
+function Download-Bytes([string]$name) {
+  $bases = @()
+  if ($env:VIPASAI_RAW) { $bases += ([string]$env:VIPASAI_RAW).TrimEnd('/') }
+  $bases += 'https://raw.githubusercontent.com/victorrosca89/vipasai/main'
+  $bases += 'https://raw.githubusercontent.com/victorrosca89/vipasai/master'
+  $script:dlErr = 'fara raspuns'
+  foreach ($b in $bases) {
+    $url = $b + '/' + $name + '?cb=' + [DateTime]::UtcNow.Ticks
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds(40)
+    [void]$client.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', 'ViPasAI-installer')
+    try {
+      $task = $client.GetAsync($url)
+      Wait-Spin $task @(('Descarc ' + $name + ' de pe GitHub'))
+      if ($task.IsFaulted -or $task.IsCanceled) {
+        $script:dlErr = 'fara conexiune sau timeout'
+        if ($task.Exception) { $script:dlErr = To-Ascii ($task.Exception.GetBaseException().Message) }
+        continue
+      }
+      $resp = $task.Result
+      if ([int]$resp.StatusCode -ne 200) { $script:dlErr = 'HTTP ' + [int]$resp.StatusCode; continue }
+      $bytes = $resp.Content.ReadAsByteArrayAsync().Result
+      return ,$bytes
+    } finally { $client.Dispose() }
+  }
+  return $null
+}
+# Scrie o copie temporara cu sfarsit de linie CRLF (un .cmd cu LF poate da erori in cmd.exe).
+function Stage-Script([string]$text) {
+  $t = $text.TrimStart([char]0xFEFF)
+  $t = [regex]::Replace($t, "\r?\n", "`r`n")
+  $p = Join-Path ([IO.Path]::GetTempPath()) ('vipasai_stage_' + [Guid]::NewGuid().ToString('N') + '.cmd')
+  [IO.File]::WriteAllText($p, $t, (New-Object Text.UTF8Encoding($false)))
+  return $p
+}
+
 function Do-Install {
   Step 'Verific fisierul sursa'
   Work @('Caut vipasai.cmd')
-  if (-not (Test-Path -LiteralPath $SrcFile -PathType Leaf)) { Fail ('Nu gasesc vipasai.cmd langa installer: ' + (To-Ascii $SrcFile)) 'Pune install-vipasai.cmd si vipasai.cmd in acelasi folder si incearca din nou.' }
-  $txt = [IO.File]::ReadAllText($SrcFile)
-  if ($txt.IndexOf('#PS-BEGIN') -lt 0 -or $txt.IndexOf('ViPasAI') -lt 0) { Fail 'vipasai.cmd nu pare scriptul ViPasAI.' 'Descarca din nou ambele fisiere.' }
-  $kb = [Math]::Max(1, [int][Math]::Round((Get-Item -LiteralPath $SrcFile).Length / 1KB))
-  Res ('vipasai.cmd gasit (' + $kb + ' KB)')
+  $srcTxt = ''; $where = ''
+  if (-not $argOnline -and (Test-Path -LiteralPath $SrcFile -PathType Leaf)) {
+    $loc = [IO.File]::ReadAllText($SrcFile)
+    if ($loc.IndexOf('#PS-BEGIN') -ge 0 -and $loc.IndexOf('ViPasAI') -ge 0) { $srcTxt = $loc; $where = 'gasit langa installer' }
+  }
+  if (-not $srcTxt) {
+    Note 'vipasai.cmd nu este langa installer - il descarc de pe GitHub'
+    $bytes = Download-Bytes 'vipasai.cmd'
+    if (-not $bytes) { Fail 'Nu pot descarca vipasai.cmd de pe GitHub.' ($script:dlErr + ' - verifica internetul sau pune vipasai.cmd langa installer.') }
+    $dl = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($dl.IndexOf('#PS-BEGIN') -lt 0 -or $dl.IndexOf('ViPasAI') -lt 0) { Fail 'Fisierul descarcat nu pare scriptul ViPasAI.' 'Verifica repo-ul GitHub (ramura main) sau incearca din nou.' }
+    $srcTxt = $dl; $where = 'descarcat de pe GitHub'
+  }
+  $staged = Stage-Script $srcTxt
+  $kb = [Math]::Max(1, [int][Math]::Round((Get-Item -LiteralPath $staged).Length / 1KB))
+  Res ('vipasai.cmd ' + $where + ' (' + $kb + ' KB)')
 
   Step 'Pregatesc folderul de instalare'
   Work @('Creez folderul')
@@ -391,15 +439,12 @@ function Do-Install {
 
   Step 'Copiez scriptul'
   Work @('Copiez vipasai.cmd') 350
-  $same = $false
-  try { $same = ((Resolve-Path -LiteralPath $SrcFile).Path -ieq $InstFile) } catch {}
-  if (-not $same) {
-    try { Copy-Item -LiteralPath $SrcFile -Destination $InstFile -Force } catch { Fail ('Nu pot copia scriptul in ' + (To-Ascii $InstDir)) (To-Ascii $_.Exception.Message) }
-  }
+  try { Copy-Item -LiteralPath $staged -Destination $InstFile -Force } catch { Fail ('Nu pot copia scriptul in ' + (To-Ascii $InstDir)) (To-Ascii $_.Exception.Message) }
   try { Unblock-File -LiteralPath $InstFile -ErrorAction SilentlyContinue } catch {}
   Bar 'copiez si verific'
   $okHash = $true
-  try { $okHash = ((Get-FileHash -LiteralPath $SrcFile -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $InstFile -Algorithm SHA256).Hash) } catch {}
+  try { $okHash = ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $InstFile -Algorithm SHA256).Hash) } catch {}
+  try { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } catch {}
   if (-not $okHash) { Fail 'Copia nu este identica cu originalul.' 'Incearca din nou.' }
   Res 'copiat si verificat (SHA-256)'
 
@@ -460,8 +505,8 @@ function Do-Uninstall {
 
 function Show-Help {
   Box @('* ViPasAI - installer', '',
-        'install-vipasai             meniu', 'install-vipasai install     instalare', 'install-vipasai uninstall   dezinstalare', '',
-        ('Instaleaza in: ' + $InstDir), 'Nu cere drepturi de administrator.', 'vipasai.cmd trebuie sa fie langa installer.')
+        'install-vipasai             meniu', 'install-vipasai install     instalare', 'install-vipasai uninstall   dezinstalare', 'install-vipasai install online   descarca vipasai.cmd de pe GitHub', '',
+        ('Instaleaza in: ' + $InstDir), 'Nu cere drepturi de administrator.', 'Fara vipasai.cmd langa installer, se descarca de pe GitHub.')
   Say
 }
 
@@ -475,8 +520,10 @@ try {
   $st = 'neinstalat'; if ($installed) { $st = 'instalat' }
   $pth = 'nu'; if (Path-Has $InstDir) { $pth = 'da' }
   if (-not $action) {
+    $srcInfo = 'GitHub (se descarca automat)'
+    if ((-not $argOnline) -and (Test-Path -LiteralPath $SrcFile -PathType Leaf)) { $srcInfo = $SrcFile }
     Box @('* Instalare ViPasAI', '',
-          ('stare  : ' + $st), ('folder : ' + $InstDir), ('PATH   : ' + $pth), ('sursa  : ' + $SrcFile))
+          ('stare  : ' + $st), ('folder : ' + $InstDir), ('PATH   : ' + $pth), ('sursa  : ' + $srcInfo))
     Say
     if (-not $interactive) { Fail 'Nu pot afisa meniul fara tastatura.' 'Foloseste: install-vipasai install   sau   install-vipasai uninstall' }
     $first = 'Instaleaza ViPasAI'

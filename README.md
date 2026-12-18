@@ -19,10 +19,10 @@
 Deschide **CMD** și rulează:
 
 ```
-curl -L -o "%TEMP%\vp_install.cmd" https://raw.githubusercontent.com/victorrosca89/vipasai/main/install.cmd && "%TEMP%\vp_install.cmd"
+curl -fsSL -o "%TEMP%\vp_install.cmd" https://raw.githubusercontent.com/victorrosca89/vipasai/main/install.cmd && call "%TEMP%\vp_install.cmd"
 ```
 
-Apoi deschide o fereastră CMD **nouă**.
+Installer-ul descarcă singur `vipasai.cmd` de pe GitHub (dacă nu este lângă el) și îl adaugă în PATH. Apoi deschide o fereastră CMD **nouă**.
 
 ## Folosire
 
