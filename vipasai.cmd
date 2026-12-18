@@ -5,6 +5,7 @@ rem ================================================================
 rem  ViPasAI - PDF -> cod Pascal sau C, direct din CMD.
 rem  Folosire:   vipasai C:\cale\caiet.pdf [pascal|c] [numar] [nocopy]
 rem  Ajutor:     vipasai help
+rem  Dupa generare: scrie modificari pentru cod (repetat) sau Enter = alt PDF.
 rem  Necesita Windows 10/11 (curl/PowerShell vin cu Windows).
 rem  Alt server: set VIPASAI_SERVER=https://alt-server
 rem  Fara culori/animatii: set VIPASAI_PLAIN=1
@@ -78,12 +79,63 @@ try { $W = [Console]::WindowWidth; $H = [Console]::WindowHeight } catch {}
 if ($W -lt 24) { $W = 80 }; if ($H -lt 12) { $H = 30 }
 $PW = [Math]::Min(62, $W - 2)
 
+# Nivel de simboluri: 2 = complet (Windows Terminal / VS Code), 1 = chenare simple Unicode (CMD clasic cu font Consolas etc.), 0 = ASCII.
+$uni = 0
+if ($ansi -and -not $env:VIPASAI_ASCII) {
+  if ($env:VIPASAI_UNICODE -or $env:WT_SESSION -or $env:TERM_PROGRAM) { $uni = 2 }
+  elseif ($interactive) {
+    try {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace VPF {
+  public static class Font {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CFI { public uint cbSize; public uint nFont; public short X; public short Y; public uint FontFamily; public uint FontWeight; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FaceName; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetCurrentConsoleFontEx(IntPtr h, bool max, ref CFI f);
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+    public static string Face() { CFI f = new CFI(); f.cbSize = (uint)Marshal.SizeOf(typeof(CFI)); if (GetCurrentConsoleFontEx(GetStdHandle(-11), false, ref f)) { return f.FaceName; } return ""; }
+  }
+}
+'@
+      if ([VPF.Font]::Face() -match 'Consolas|Cascadia|Lucida Console|JetBrains|Fira|Hack|DejaVu|Source Code|Ubuntu Mono|Nerd') { $uni = 1 }
+    } catch {}
+  }
+}
+$oldEnc = $null
+if ($uni -gt 0) {
+  try { $oldEnc = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $uni = 0; $oldEnc = $null }
+}
+
 if ($ansi) {
   $BASE = $ESC + '[0;40;97m'; $DIM = $ESC + '[38;5;245m'; $WHITE = $ESC + '[97m'
-  $BOLD = $ESC + '[1;97m'; $INV = $ESC + '[107;30m'; $RST = $ESC + '[0m'; $EOL = $ESC + '[K'
-} else { $BASE = ''; $DIM = ''; $WHITE = ''; $BOLD = ''; $INV = ''; $RST = ''; $EOL = '' }
+  $BOLD = $ESC + '[1;97m'; $INV = $ESC + '[1;48;5;25;97m'; $RST = $ESC + '[0m'; $EOL = $ESC + '[K'
+  $NORM = $ESC + '[22;97m'; $ACC = $ESC + '[38;5;39m'; $ACCB = $ESC + '[1;38;5;39m'; $ACC2 = $ESC + '[38;5;117m'
+  $BRD = $ESC + '[38;5;32m'; $LNO = $ESC + '[38;5;240m'; $OKC = $ESC + '[1;38;5;117m'; $ERRC = $ESC + '[1;38;5;210m'
+  $SELB = $ESC + '[1;48;5;24;97m'; $SELG = $ESC + '[38;5;153m'; $SELT = $ESC + '[97m'
+} else {
+  $BASE = ''; $DIM = ''; $WHITE = ''; $BOLD = ''; $INV = ''; $RST = ''; $EOL = ''
+  $NORM = ''; $ACC = ''; $ACCB = ''; $ACC2 = ''; $BRD = ''; $LNO = ''; $OKC = ''; $ERRC = ''; $SELB = ''; $SELG = ''; $SELT = ''
+}
+
+function U([int]$c) { return [string][char]$c }
+if ($uni -eq 2) {
+  $gTL = U 0x256D; $gTR = U 0x256E; $gBL = U 0x2570; $gBR = U 0x256F; $gH = U 0x2500; $gV = U 0x2502
+  $gBul = U 0x25CF; $gSub = U 0x23BF; $gPr = U 0x276F; $gStar = U 0x273B; $gFull = U 0x2588; $gEmpty = U 0x2591
+  $gSpin = @((U 0xB7), (U 0x2722), (U 0x2733), (U 0x2736), (U 0x273B), (U 0x273D), (U 0x273B), (U 0x2736), (U 0x2733), (U 0x2722))
+} elseif ($uni -eq 1) {
+  $gTL = U 0x250C; $gTR = U 0x2510; $gBL = U 0x2514; $gBR = U 0x2518; $gH = U 0x2500; $gV = U 0x2502
+  $gBul = U 0x25CF; $gSub = U 0x2514; $gPr = '>'; $gStar = '*'; $gFull = U 0x2588; $gEmpty = U 0x2591
+  $gSpin = @((U 0xB7), (U 0x2022), (U 0x25CF), (U 0x2022))
+} else {
+  $gTL = '+'; $gTR = '+'; $gBL = '+'; $gBR = '+'; $gH = '-'; $gV = '|'
+  $gBul = '*'; $gSub = 'L'; $gPr = '>'; $gStar = '*'; $gFull = '#'; $gEmpty = '.'
+  $gSpin = @('.', '+', '*', '#', '*', '+')
+}
+$blues = @(26, 27, 32, 33, 38, 39, 45, 75, 81, 111, 117, 153)
 
 function Gray([int]$n) { if ($ansi) { return $ESC + '[38;5;' + $n + 'm' }; return '' }
+function Rgb([int]$r, [int]$g, [int]$b) { return $ESC + '[38;2;' + $r + ';' + $g + ';' + $b + 'm' }
 function Pause-Ms([int]$ms) { if ($interactive -and $ms -gt 0) { Start-Sleep -Milliseconds $ms } }
 
 # ---------------------------------------------------------------- text
@@ -113,16 +165,16 @@ function Say([string]$text = '', [string]$style = '') {
 }
 function Fail([string]$msg, [string]$hint = '') {
   Say
-  Say ('[!!] ' + $msg) $BOLD
+  Say ($ERRC + '[!!] ' + $BOLD + $msg)
   if ($hint) { Say ('     ' + $hint) $DIM }
   $script:ec = 1
   throw 'VPEXIT'
 }
-function Note([string]$text) { Say ('  ' + $DIM + 'L ' + $WHITE + '[..] ' + $DIM + $text) }
-function Step([string]$title) { Say ('* ' + $title) $BOLD }
+function Note([string]$text) { Say ('  ' + $DIM + $gSub + ' ' + $ACC2 + '[..] ' + $DIM + $text) }
+function Step([string]$title) { Say ($ACCB + $gBul + ' ' + $BOLD + $title) }
 function Res([string]$text, [bool]$ok = $true) {
-  $tag = '[ok]'; if (-not $ok) { $tag = '[!!]' }
-  Say ('  ' + $DIM + 'L ' + $BOLD + $tag + ' ' + $WHITE + $text)
+  $tag = '[ok]'; $tc = $OKC; if (-not $ok) { $tag = '[!!]'; $tc = $ERRC }
+  Say ('  ' + $DIM + $gSub + ' ' + $tc + $tag + ' ' + $NORM + $text)
 }
 function Shimmer([string]$text, [int]$f) {
   $n = $text.Length
@@ -130,14 +182,14 @@ function Shimmer([string]$text, [int]$f) {
   $sb = ''
   for ($i = 0; $i -lt $n; $i++) {
     $d = [Math]::Abs($i - $p)
-    if ($d -lt 1) { $c = $BOLD } elseif ($d -lt 3) { $c = $WHITE } else { $c = (Gray 243) }
+    if ($d -lt 1) { $c = $BOLD } elseif ($d -lt 2) { $c = $ESC + '[22;38;5;195m' } elseif ($d -lt 4) { $c = $ESC + '[22;38;5;117m' } else { $c = $ESC + '[22;38;5;33m' }
     $sb += $c + [string]$text[$i]
   }
   return $sb
 }
 function Ask([string]$label) {
   Say $label $DIM
-  [Console]::Write($BASE + $BOLD + '> ' + $WHITE + $EOL)
+  [Console]::Write($BASE + $ACCB + $gPr + ' ' + $WHITE + $EOL)
   $s = [Console]::ReadLine()
   [Console]::Write($RST)
   if ($null -eq $s) { Fail 'Nu pot citi de la tastatura.' 'Da argumentele in linia de comanda: vipasai fisier.pdf pascal' }
@@ -145,6 +197,56 @@ function Ask([string]$label) {
 }
 
 # ---------------------------------------------------------------- UI
+function Logo-Rows {
+  $V = @('##7   ##7', '##|   ##|', '##|   ##|', 'L##7 ##rj', ' L####rj ', '  L===j  ')
+  $I = @('##7', '##|', '##|', '##|', '##|', 'L=j')
+  $P = @('######7 ', '##r==##7', '######rj', '##r===j ', '##|     ', 'L=j     ')
+  $A = @(' #####7 ', '##r==##7', '#######|', '##r==##|', '##|  ##|', 'L=j  L=j')
+  $S = @('#######7', '##r====j', '#######7', 'L====##|', '#######|', 'L======j')
+  $rows = @()
+  for ($r = 0; $r -lt 6; $r++) { $rows += (@($V[$r], $I[$r], $P[$r], $A[$r], $S[$r], $A[$r], $I[$r]) -join ' ') }
+  return $rows
+}
+function Logo-Line([string]$row, [int]$ri, [int]$hl) {
+  $sb = New-Object System.Text.StringBuilder
+  $n = $row.Length
+  for ($i = 0; $i -lt $n; $i++) {
+    $ch = [string]$row[$i]
+    if ($ch -eq ' ') { [void]$sb.Append(' '); continue }
+    $t = ($i + $ri * 2) / [double]($n + 10)
+    $r = 30 + (125 - 30) * $t; $g = 64 + (211 - 64) * $t; $b = 175 + (252 - 175) * $t
+    $d = [Math]::Abs(($i + $ri * 2) - $hl)
+    if ($d -lt 7) { $k = (7 - $d) / 7.0 * 0.9; $r += (255 - $r) * $k; $g += (255 - $g) * $k; $b += (255 - $b) * $k }
+    switch -CaseSensitive ($ch) {
+      '#' { $gl = U 0x2588 }
+      '7' { $gl = U 0x2557 }
+      '|' { $gl = U 0x2551 }
+      'r' { $gl = U 0x2554 }
+      'j' { $gl = U 0x255D }
+      'L' { $gl = U 0x255A }
+      default { $gl = U 0x2550 }
+    }
+    if ($ch -ne '#') { $r *= 0.5; $g *= 0.5; $b *= 0.62 }
+    [void]$sb.Append((Rgb ([int]$r) ([int]$g) ([int]$b)) + $gl)
+  }
+  return $sb.ToString()
+}
+function Show-Logo {
+  $rows = Logo-Rows
+  for ($r = 0; $r -lt $rows.Count; $r++) { Say ('  ' + (Logo-Line $rows[$r] $r -99)); Pause-Ms 55 }
+  if ($interactive) {
+    [Console]::Write($ESC + '[?25l')
+    try {
+      for ($hl = -8; $hl -le 72; $hl += 5) {
+        [Console]::Write($ESC + '[' + $rows.Count + 'A' + "`r")
+        for ($r = 0; $r -lt $rows.Count; $r++) { Say ('  ' + (Logo-Line $rows[$r] $r $hl)) }
+        Start-Sleep -Milliseconds 10
+      }
+      [Console]::Write($ESC + '[' + $rows.Count + 'A' + "`r")
+      for ($r = 0; $r -lt $rows.Count; $r++) { Say ('  ' + (Logo-Line $rows[$r] $r -99)) }
+    } finally { [Console]::Write($ESC + '[?25h') }
+  }
+}
 function Show-Banner {
   $logo = @(
     '__     ___ ____              _    ___',
@@ -154,42 +256,51 @@ function Show-Banner {
     '   \_/  |_|_|   \__,_|___/_/   \_\___|'
   )
   Say
-  if ($W -ge 44) {
-    $shade = 240, 243, 247, 251, 255
+  if ($uni -gt 0 -and $W -ge 58) { Show-Logo }
+  elseif ($W -ge 44) {
+    $shade = 25, 26, 33, 39, 117
     for ($i = 0; $i -lt $logo.Count; $i++) { Say ('  ' + (Gray $shade[$i]) + $logo[$i]); Pause-Ms 45 }
   } else { Say '  ViPasAI' $BOLD }
   Say
-  Say ('  ' + $INV + ' ViPasAI ' + $BASE + $DIM + '  PDF -> Pascal / C   ' + $WHITE + 'v1.0')
+  Say ('  ' + $INV + ' ViPasAI ' + $BASE + $DIM + '  ' + $WHITE + 'v1.0')
   Say
 }
 function Box([string[]]$lines) {
   $inner = $PW - 4
-  Say ('  ' + $DIM + '+' + ('-' * ($PW - 2)) + '+')
+  Say ('  ' + $BRD + $gTL + ($gH * ($PW - 2)) + $gTR)
   $first = $true
   foreach ($l in $lines) {
     $t = (Fit (To-Ascii $l) $inner).PadRight($inner)
-    $col = $WHITE; if ($first) { $col = $BOLD; $first = $false }
-    Say ('  ' + $DIM + '| ' + $col + $t + $DIM + ' |')
+    $col = $WHITE
+    if ($first) {
+      $col = $BOLD; $first = $false
+      if ($ansi -and $t.StartsWith('* ')) { $t = $ACC2 + $gStar + $BOLD + $t.Substring(1) }
+    } elseif ($ansi) {
+      if ($t -match '^(\w+\s*: )(.*)$') { $t = $DIM + $Matches[1] + $WHITE + $Matches[2] }
+      elseif ($t.StartsWith('vipasai')) { $t = $ACC2 + $t }
+    }
+    Say ('  ' + $BRD + $gV + ' ' + $col + $t + $BRD + ' ' + $gV)
   }
-  Say ('  ' + $DIM + '+' + ('-' * ($PW - 2)) + '+')
+  Say ('  ' + $BRD + $gBL + ($gH * ($PW - 2)) + $gBR)
 }
 function Show-Help {
   Box @('* ViPasAI - ajutor', '', 'vipasai <fisier.pdf> [pascal|c] [numar] [nocopy]', '',
         'vipasai C:\cale\caiet.pdf', 'vipasai C:\cale\caiet.pdf pascal', 'vipasai "C:\cale\caiet.pdf" c 3', '',
-        'Un singur exercitiu in PDF = ales automat.', 'Codul se copiaza singur in clipboard (nocopy = oprit).', 'Mod simplu (fara culori): set VIPASAI_PLAIN=1')
+        'Un singur exercitiu in PDF = ales automat.', 'Codul se copiaza singur in clipboard (nocopy = oprit).', 'Dupa cod: scrie modificari (de oricate ori) sau Enter = alt PDF.', 'Mod simplu (fara culori): set VIPASAI_PLAIN=1')
   Say
 }
 function Wait-Spin($task, [string[]]$verbs) {
   $t0 = [DateTime]::UtcNow
   if (-not $interactive -and -not $env:VIPASAI_ANSI) { while (-not $task.IsCompleted) { Start-Sleep -Milliseconds 200 }; return }
-  $frames = @('.', '+', '*', '#', '*', '+'); $plain = @('|', '/', '-', '\'); $f = 0
+  $plain = @('|', '/', '-', '\'); $f = 0
+  $pulse = @(33, 39, 45, 75, 111, 75, 45, 39)
   if ($ansi) { [Console]::Write($ESC + '[?25l') }
   try {
     while (-not $task.IsCompleted) {
       $el = [int]([DateTime]::UtcNow - $t0).TotalSeconds
       $verb = $verbs[([int][Math]::Floor($el / 3)) % $verbs.Count]
       if ($ansi) {
-        $line = '  ' + $BOLD + $frames[$f % $frames.Count] + ' ' + (Shimmer ($verb + '...') $f) + $DIM + ' (' + $el + 's - Ctrl+C = anulare)'
+        $line = '  ' + $ESC + '[1;38;5;' + $pulse[$f % $pulse.Count] + 'm' + $gSpin[$f % $gSpin.Count] + ' ' + (Shimmer ($verb + '...') $f) + $ESC + '[22m' + $DIM + ' (' + $el + 's - Ctrl+C = anulare)'
         [Console]::Write("`r" + $BASE + $line + $BASE + $EOL + $RST)
       } else { [Console]::Write("`r  " + $plain[$f % 4] + ' ' + $verb + '... (' + $el + 's)   ') }
       $f++
@@ -211,7 +322,7 @@ function Choose([string]$title, [string[]]$items) {
     }
   }
   $vis = [Math]::Min($n, [Math]::Max(3, $H - 12)); $sel = 0; $top = 0; $first = $true
-  Say $title $BOLD
+  if ($title.StartsWith('? ')) { Say ($ACCB + '?' + $BOLD + $title.Substring(1)) } else { Say $title $BOLD }
   Say '  sus/jos = muta   Enter = alege   Esc = anuleaza' $DIM
   [Console]::Write($ESC + '[?25l')
   try {
@@ -221,8 +332,8 @@ function Choose([string]$title, [string[]]$items) {
       for ($r = 0; $r -lt $vis; $r++) {
         $i = $top + $r
         $t = Fit $items[$i] ($PW - 8)
-        if ($i -eq $sel) { Say ('  ' + $INV + (' > ' + $t).PadRight($PW - 4) + $BASE) }
-        else { Say ('     ' + $t) }
+        if ($i -eq $sel) { Say ('  ' + $SELB + ' ' + $SELG + $gPr + ' ' + $SELT + $t.PadRight($PW - 7) + $BASE) }
+        else { Say ('     ' + (Gray 250) + $t) }
       }
       $k = [Console]::ReadKey($true)
       switch ($k.Key.ToString()) {
@@ -293,13 +404,111 @@ function Call-Api([string]$Method, [string]$Path, [string]$Json, [string]$PdfPat
   }
   return $r
 }
-function Api-Fail($r, [string]$what) {
-  if ($r.Code -eq 0) { Fail ('Nu ma pot conecta la server (' + $r.Err + ').') 'Verifica internetul si incearca din nou.' }
-  if ($r.Code -eq 401) { Fail 'Serverul a respins tokenul.' 'Actualizeaza ViPasAI (reinstaleaza).' }
-  if ($r.Code -eq 503 -or $r.Code -eq 502 -or $r.Code -eq 504) { Fail ('Serverul nu este pregatit momentan (cod ' + $r.Code + ').') 'Incearca din nou peste cateva secunde.' }
+function Api-Info($r, [string]$what) {
+  if ($r.Code -eq 0) { return @(('Nu ma pot conecta la server (' + $r.Err + ').'), 'Verifica internetul si incearca din nou.') }
+  if ($r.Code -eq 401) { return @('Serverul a respins tokenul.', 'Verifica tokenul din backend/token.txt.') }
   $d = Detail $r
-  if (-not $d) { $d = $what + ' a esuat' }
-  Fail $d ('(cod ' + $r.Code + ')')
+  if ($d) { return @($d, ('(cod ' + $r.Code + ')')) }
+  if ($r.Code -eq 503 -or $r.Code -eq 502 -or $r.Code -eq 504) { return @(('Serverul sau modelul AI este temporar indisponibil (cod ' + $r.Code + ').'), 'Incearca din nou peste cateva secunde.') }
+  return @(($what + ' a esuat'), ('(cod ' + $r.Code + ')'))
+}
+function Api-Fail($r, [string]$what) {
+  $i = Api-Info $r $what
+  Fail $i[0] $i[1]
+}
+# Eroare care NU opreste aplicatia (folosita la "Modificari": codul anterior ramane).
+function Soft-Err([string]$msg, [string]$hint = '') {
+  Say
+  Say ($ERRC + '[!!] ' + $BOLD + $msg)
+  if ($hint) { Say ('     ' + $hint) $DIM }
+}
+# Ca Ask, dar intoarce $null la sfarsit de intrare (in loc sa opreasca aplicatia).
+function Ask-Soft([string]$label) {
+  if ($label) { Say $label $DIM }
+  [Console]::Write($BASE + $ACCB + $gPr + ' ' + $WHITE + $EOL)
+  $s = [Console]::ReadLine()
+  [Console]::Write($RST)
+  if ($null -eq $s) { return $null }
+  return $s.Trim()
+}
+
+# ---------------------------------------------------------------- cod: salvare / afisare
+$q = [string][char]39
+$kwPas = 'program|var|const|type|begin|end|if|then|else|while|do|for|to|downto|repeat|until|function|procedure|of|array|record|and|or|not|xor|div|mod|uses|case|integer|real|boolean|char|string|longint|byte|word|true|false|readln|writeln|read|write|exit|break|continue|in|nil|with|text|assign|reset|rewrite|close|eof'
+$kwC = 'int|float|double|char|void|long|short|unsigned|signed|const|if|else|while|for|do|return|break|continue|switch|case|default|struct|typedef|sizeof|main|printf|scanf|bool|true|false|NULL|static|FILE|fopen|fclose|fprintf|fscanf'
+$hlPas = '(?<s>' + $q + '[^' + $q + ']*' + $q + '?)|(?<c>\{[^}]*\}?|\(\*.*?(?:\*\)|$)|//.*$)|(?<n>\b\d+(?:\.\d+)?\b)|(?<k>\b(?:' + $kwPas + ')\b)'
+$hlC = '(?<s>"(?:\\.|[^"\\])*"?|' + $q + '(?:\\.|[^' + $q + '\\])*' + $q + '?)|(?<c>//.*$|/\*.*?(?:\*/|$))|(?<p>^\s*#\s*\w+(?:\s*<[^>]*>)?)|(?<n>\b\d+(?:\.\d+)?\b)|(?<k>\b(?:' + $kwC + ')\b)'
+function Hl([string]$s) {
+  if (-not $ansi) { return $s }
+  try {
+    if ($lang -eq 'pascal') { $ms = [regex]::Matches($s, $hlPas, 'IgnoreCase') } else { $ms = [regex]::Matches($s, $hlC) }
+    $sb = New-Object System.Text.StringBuilder; $pos = 0
+    foreach ($m in $ms) {
+      if ($m.Length -eq 0) { continue }
+      [void]$sb.Append($s.Substring($pos, $m.Index - $pos))
+      $c = $ESC + '[38;5;75m'
+      if ($m.Groups['s'].Success) { $c = $ESC + '[38;5;153m' }
+      elseif ($m.Groups['c'].Success) { $c = $ESC + '[38;5;242m' }
+      elseif ($m.Groups['p'].Success) { $c = $ESC + '[38;5;111m' }
+      elseif ($m.Groups['n'].Success) { $c = $ESC + '[38;5;117m' }
+      [void]$sb.Append($c + $m.Value + $WHITE)
+      $pos = $m.Index + $m.Length
+    }
+    [void]$sb.Append($s.Substring($pos))
+    return $sb.ToString()
+  } catch { return $s }
+}
+function Save-Code([string]$code, [string]$dir, [string]$fname, $num, [string]$ext) {
+  $lines = @($code -split "\r?\n")
+  $out = Join-Path $dir ($fname + '_ex' + $num + '.' + $ext)
+  $n = 2
+  while (Test-Path -LiteralPath $out) { $out = Join-Path $dir ($fname + '_ex' + $num + '_' + $n + '.' + $ext); $n++ }
+  $crlf = ($lines -join "`r`n")
+  $path = $out
+  try { [IO.File]::WriteAllText($out, $crlf, (New-Object Text.UTF8Encoding($false))) } catch { $path = '' }
+  return [pscustomobject]@{ Path = $path; Target = $out; Crlf = $crlf; Lines = $lines }
+}
+function Present-Code($s) {
+  $lines = $s.Lines
+  $name = 'cod (nesalvat)'; if ($s.Path) { $name = [IO.Path]::GetFileName($s.Path) }
+  Say
+  $title = ' ' + $name + ' '
+  Say ('  ' + $BRD + $gTL + ($gH * 2) + $BOLD + (To-Ascii $title) + $BRD + ($gH * [Math]::Max(2, $PW - 5 - $title.Length)))
+  $d = 0; if ($interactive) { $d = [Math]::Min(25, [int](1500 / [Math]::Max(1, $lines.Count))) }
+  $wrap = [Math]::Max(20, $W - 12); $no = 0
+  foreach ($ln in $lines) {
+    $no++
+    $t = To-Ascii $ln
+    if ($t.Length -eq 0) { $t = ' ' }
+    $first = $true
+    for ($p = 0; $p -lt $t.Length; $p += $wrap) {
+      $piece = $t.Substring($p, [Math]::Min($wrap, $t.Length - $p))
+      $gut = '    '; if ($first) { $gut = ('{0,3} ' -f $no) }
+      $first = $false
+      Say ('  ' + $LNO + $gut + $BRD + $gV + ' ' + $WHITE + (Hl $piece))
+    }
+    if ($d -gt 0) {
+      if ([Console]::KeyAvailable) { [void][Console]::ReadKey($true); $d = 0 } else { Start-Sleep -Milliseconds $d }
+    }
+  }
+  Say ('  ' + $BRD + $gBL + ($gH * ($PW - 3)))
+  Say
+  if ($s.Path) { Res ('salvat: ' + (To-Ascii $s.Path)) } else { Res ('nu am putut salva fisierul: ' + (To-Ascii $s.Target)) $false }
+  if ($argCopy) {
+    $copied = $false
+    try { Set-Clipboard -Value $s.Crlf; $copied = $true } catch {}
+    if (-not $copied) { try { $s.Crlf | & clip.exe; $copied = $true } catch {} }
+    if ($copied -and $ansi -and $interactive) {
+      for ($b = 0; $b -le 12; $b++) {
+        $bar = ''
+        for ($j = 0; $j -lt $b; $j++) { $bar += (Gray $blues[$j]) + $gFull }
+        [Console]::Write("`r" + $BASE + '  ' + $DIM + $gSub + ' ' + $WHITE + '[' + $bar + $LNO + ($gEmpty * (12 - $b)) + $WHITE + '] copiez in clipboard' + $BASE + $EOL + $RST)
+        Start-Sleep -Milliseconds 30
+      }
+      [Console]::Write("`r" + $ESC + '[2K')
+    }
+    if (-not $copied) { Res 'nu am putut copia in clipboard' $false }
+  }
 }
 
 # ---------------------------------------------------------------- program
@@ -309,10 +518,16 @@ try {
   if ($wantHelp) { Show-Help; return }
   if ($badArg) { Fail ('Argument necunoscut: ' + (To-Ascii $badArg)) 'Scrie: vipasai help' }
 
+  $round = 0
+  while ($true) {
+  try {
+  # Stare noua pentru fiecare PDF: nimic din documentul/modificarile anterioare nu se propaga.
+  $curCode = ''; $history = @(); $upId = ''; $exId = ''; $up = $null; $chosen = $null
   if (-not $pdf) {
-    $pdf = Ask 'Trage fisierul PDF aici (sau scrie calea) si apasa Enter:'
-    $pdf = $pdf.Trim().Trim('"').Trim()
-    if (-not $pdf) { Fail 'Nu ai dat niciun fisier.' }
+    if ($round -eq 0) { $pdf = Ask 'Trage fisierul PDF aici (sau scrie calea) si apasa Enter:' }
+    else { $pdf = Ask-Soft '' }
+    $pdf = ([string]$pdf).Trim().Trim('"').Trim()
+    if (-not $pdf) { if ($round -gt 0) { break }; Fail 'Nu ai dat niciun fisier.' }
   }
   $pdf = $pdf.Trim('"')
   if (-not (Test-Path -LiteralPath $pdf -PathType Leaf)) { Fail ('Nu gasesc fisierul: ' + (To-Ascii $pdf)) 'Daca in cale sunt caractere speciale (& ^), pune-o intre ghilimele.' }
@@ -325,7 +540,7 @@ try {
   $kb = [Math]::Max(1, [int][Math]::Round($fi.Length / 1KB))
   $dir = $fi.DirectoryName; $fname = [IO.Path]::GetFileNameWithoutExtension($fi.Name)
 
-  Box @('* Bun venit in ViPasAI!', 'PDF cu exercitii -> cod Pascal sau C', '',
+  Box @('* Bun venit in ViPasAI!', '',
         ('fisier : ' + $fi.Name + ' (' + $kb + ' KB)'), ('folder : ' + $dir))
   Say
 
@@ -366,8 +581,6 @@ try {
   }
   $chosen = $ex[$idx]
   Step ('Exercitiul ' + $chosen.number)
-  $why = ''; if ($ex.Count -eq 1) { $why = ' (singurul din PDF, ales automat)' }
-  Res ((Fit (To-Ascii ([string]$chosen.title).Trim()) ($PW - 12 - $why.Length)) + $why)
 
   # 4) limbaj
   $lang = $argLang
@@ -393,65 +606,74 @@ try {
   Res ('cod gata in ' + $took + 's (' + $lines.Count + ' linii)')
 
   # 6) salvare
-  $out = Join-Path $dir ($fname + '_ex' + $chosen.number + '.' + $ext)
-  $n = 2
-  while (Test-Path -LiteralPath $out) { $out = Join-Path $dir ($fname + '_ex' + $chosen.number + '_' + $n + '.' + $ext); $n++ }
-  $crlf = ($lines -join "`r`n")
-  try { [IO.File]::WriteAllText($out, $crlf, (New-Object Text.UTF8Encoding($false))) } catch { Fail ('Nu pot salva fisierul: ' + (To-Ascii $out)) }
+  $saved = Save-Code $code $dir $fname $chosen.number $ext
+  if (-not $saved.Path) { Fail ('Nu pot salva fisierul: ' + (To-Ascii $saved.Target)) }
+  $curCode = $code
+  $upId = [string]$up.upload_id; $exId = [string]$chosen.id
 
   # 7) afisare cod
-  Say
-  $title = ' ' + [IO.Path]::GetFileName($out) + ' '
-  Say ('  ' + $DIM + '+--' + $BOLD + (To-Ascii $title) + $DIM + ('-' * [Math]::Max(2, $PW - 5 - $title.Length)))
-  $d = 0; if ($interactive) { $d = [Math]::Min(25, [int](1500 / [Math]::Max(1, $lines.Count))) }
-  $wrap = [Math]::Max(20, $W - 12); $no = 0
-  foreach ($ln in $lines) {
-    $no++
-    $s = To-Ascii $ln
-    if ($s.Length -eq 0) { $s = ' ' }
-    $first = $true
-    for ($p = 0; $p -lt $s.Length; $p += $wrap) {
-      $piece = $s.Substring($p, [Math]::Min($wrap, $s.Length - $p))
-      $gut = '    '; if ($first) { $gut = ('{0,3} ' -f $no) }
-      $first = $false
-      Say ('  ' + $DIM + $gut + '| ' + $WHITE + $piece)
+  Present-Code $saved
+
+  # 8) modificari (se pot cere de mai multe ori; Enter gol = alt PDF)
+  while ($interactive) {
+    Say
+    Say 'Doresti sa modifici codul generat?' $BOLD
+    $mod = Ask-Soft ''
+    if ([string]::IsNullOrWhiteSpace($mod)) { break }
+    if ($mod.Length -gt 2000) { Soft-Err 'Instructiunile sunt prea lungi (maxim 2000 de caractere).' 'Codul anterior a ramas neschimbat. Scrie-le mai scurt.'; continue }
+
+    Say
+    Step 'Modific codul'
+    $t2 = $sw.Elapsed.TotalSeconds
+    $mjson = (@{ language = $lang; code = $curCode; instructions = $mod; upload_id = $upId; exercise_id = $exId; history = @($history) } | ConvertTo-Json -Compress -Depth 4)
+    $r = Call-Api 'POST' '/api/vipasai/modify' $mjson '' @('Citesc instructiunile', 'Modific codul', 'Verific logica', 'Finalizez') @(429, 502, 504) 2
+    if ($r.Code -ne 200) {
+      $inf = Api-Info $r 'Modificarea'
+      Soft-Err $inf[0] $inf[1]
+      Say '     Codul anterior a ramas neschimbat - poti incerca din nou.' $DIM
+      continue
     }
-    if ($d -gt 0) {
-      if ([Console]::KeyAvailable) { [void][Console]::ReadKey($true); $d = 0 } else { Start-Sleep -Milliseconds $d }
+    $mres = Json $r.Text
+    $newCode = ''; if ($mres) { $newCode = [string]$mres.code }
+    if (-not $newCode.Trim()) {
+      Soft-Err 'Serverul a returnat cod gol pentru modificare.' 'Codul anterior a ramas neschimbat - poti incerca din nou.'
+      continue
     }
+    $curCode = $newCode
+    $history = @($history) + $mod
+    $saved = Save-Code $curCode $dir $fname $chosen.number $ext
+    Res ('cod modificat in ' + [int][Math]::Round($sw.Elapsed.TotalSeconds - $t2) + 's (' + $saved.Lines.Count + ' linii)')
+    Present-Code $saved
   }
-  Say ('  ' + $DIM + '+' + ('-' * ($PW - 3)))
+  if (-not $interactive) { break }
+
+  # alt PDF: se revine la inceputul buclei, cu stare curata
+  $pdf = ''; $argNum = 0; $round++
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   Say
-  Res ('salvat: ' + (To-Ascii $out))
-  if ($argCopy) {
-    $copied = $false
-    try { Set-Clipboard -Value $crlf; $copied = $true } catch {}
-    if (-not $copied) { try { $crlf | & clip.exe; $copied = $true } catch {} }
-    if ($copied -and $ansi -and $interactive) {
-      for ($b = 0; $b -le 12; $b++) {
-        [Console]::Write("`r" + $BASE + '  ' + $DIM + 'L ' + $WHITE + '[' + $BOLD + ('#' * $b) + $DIM + ('.' * (12 - $b)) + $WHITE + '] copiez in clipboard' + $BASE + $EOL + $RST)
-        Start-Sleep -Milliseconds 30
-      }
-      [Console]::Write("`r" + $ESC + '[2K')
-    }
-    if ($copied) { Res 'tot codul a fost copiat in clipboard - lipeste cu Ctrl+V' } else { Res 'nu am putut copia in clipboard' $false }
   }
-  Say ('  ' + $DIM + 'gata in ' + [int][Math]::Round($sw.Elapsed.TotalSeconds) + 's')
-  Say
+  catch {
+    $em = [string]$_.Exception.Message
+    if (-not $interactive) { throw }
+    if ($em -ne 'VPEXIT') { Say; Say ($ERRC + '[!!] ' + $BOLD + 'Eroare neasteptata: ' + (To-Ascii $em)) }
+    # eroarea a fost afisata; aplicatia ramane deschisa pentru alt PDF
+    $script:ec = 0; $pdf = ''; $argNum = 0; $round++
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Say
+  }
+}
 }
 catch {
   $msg = [string]$_.Exception.Message
   if ($msg -ne 'VPEXIT') {
     $script:ec = 1
     Say
-    Say ('[!!] Eroare neasteptata: ' + (To-Ascii $msg)) $BOLD
+    Say ($ERRC + '[!!] ' + $BOLD + 'Eroare neasteptata: ' + (To-Ascii $msg))
     Say
   }
 }
 finally {
   if ($ansi) { try { [Console]::Write($ESC + '[?25h' + $ESC + '[0m') } catch {} }
-  if ($env:VP_DBL -and $interactive) {
-    try { Say 'Apasa orice tasta pentru a inchide...' $DIM; [void][Console]::ReadKey($true) } catch {}
-  }
+  if ($oldEnc) { try { [Console]::OutputEncoding = $oldEnc } catch {} }
 }
 exit $script:ec
